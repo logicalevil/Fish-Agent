@@ -186,52 +186,11 @@ agent.memoryView().history();       // 完整历史
 agent.reset();                      // 等价于 agent.memoryView().clear()
 ```
 
-### 上下文摘要压缩（SummarizingChatMemory）
-
-窗口裁剪的缺陷是**早期信息硬丢失**——窗口一滑，此前的结论、约定和事实就不再进入模型视野，模型会「忘记」已经达成共识的事。
-
-`SummarizingChatMemory` 用**摘要**替代**丢弃**：累积的消息超过阈值时，把早期消息交给模型压成一条摘要，此后参与上下文的变成「摘要 + 最近若干条原文」。
-
-```java
-import com.zheng.fishagent.core.memory.SummarizingChatMemory;
-
-ChatMemoryView view = SummarizingChatMemory.of(
-        MessageWindowChatMemory.of("user-42", 100),   // 底层保存原文
-        summarizeModel,                                // 用于生成摘要的模型
-        20,                                            // 超过 20 条未摘要消息时触发
-        5);                                            // 保留最近 5 条原文
-
-Agent agent = FishAgent.builder()
-        .ollama("qwen2.5:7b")
-        .memoryView(view)
-        .build();
-```
-
-**产出形态**：
-
-```
-[摘要（USER 角色，带固定前缀）] [最近第 1 条] [最近第 2 条] ... [最新一条]
-```
-
-**三个要点**：
-
-1. **同步触发**。压缩发生在 `add()` 时，框架不创建线程（符合「框架不做内部同步、不创建线程」的约束）。代价是**每跨过一次阈值，该次 `add()` 会多出一次模型调用**（数秒）——触发频率低，通常可接受。
-2. **链式累积**。再次压缩时，上一次的摘要会并入输入，避免二次压缩把早期信息压掉。
-3. **失败退化**。摘要模型抛异常或返回空白时**不会中断对话**，而是退化为「只保留最近 N 条」，即窗口语义。可通过 `lastCompactionSucceeded()` 观察是否发生了降级。
-
-**原文永不丢失**：压缩只改变 `messages()` 的返回结果，全部原始消息可通过 `fullHistory()` 读取（视图侧对应 `history()`）。注意**摘要是不可逆的有损操作**——细节会丢失，需要精确回溯时应读取原文。
-
-**参数约束**：`keepMessages` 必须小于 `triggerMessages`，否则会出现「刚压缩完立即又触发」的抖动。构造时会校验并快速失败。
-
-**关于摘要模型**：可以传入一个与主对话不同的（通常更轻量的）模型，摘要任务对模型能力要求不高。
-
-**与窗口装饰器组合**：推荐「外层摘要、内层窗口」——底层窗口放宽（如 100 条）用于保存原文，外层摘要负责控制实际进入上下文的内容量。
-
-> 行为契约见 `openspec/specs/context-summarization/spec.md`。
-
 ### 并发保护（MemoryLock）
 
 框架内所有记忆的并发保护都经由 `MemoryLock` 接口，记忆实现自身不再使用 `synchronized`。默认实现是 `MemoryLock.local()`（基于 `ReentrantLock`），**仅在当前 JVM 内**提供互斥。
+
+`DelegateMemoryView` 内建了锁：构造时注入的 `MemoryLock` 会保护 `add`、`clear`、`history()` 与 `context()` 的底层读取，保证「落库 + 内存缓冲」两层不会撕裂。框架不再提供独立的加锁装饰器。
 
 **单机部署**：无需任何配置，开箱可用。
 
@@ -501,7 +460,7 @@ mvn -f pom.xml exec:java "-Dexec.args=--mode=react --model=qwen2.5:7b"
 ```
 src/main/java/com/zheng/fishagent/
 ├── FishAgent.java                 统一入口门面
-├── core/       FishAgentException
+├── core/       exception / constant / listener / lock / trace
 ├── message/    Role / Message / ToolCall
 ├── llm/        ChatModel / ChatRequest / ChatResponse / StreamListener / TokenUsage
 │   └── ollama/ OllamaChatModel
@@ -510,7 +469,6 @@ src/main/java/com/zheng/fishagent/
 ├── memory/     ChatMemoryView / DelegateMemoryView / AbstractChatMemoryView
 │   │           MessageStore / InMemoryMessageStore / AgentRunScope
 │   │           ContextTrimmer / DefaultContextTrimmer
-│   │           ChatMemory / InMemory / MessageWindow / FileChatMemory / SummarizingChatMemory
 │   └── lock/   MemoryLock / LocalMemoryLock
 ├── prompt/     ReActPrompt / ReActOutputParser / ReActStep
 ├── agent/      Agent / ReActAgent / ToolCallMode / AgentResult
@@ -526,7 +484,7 @@ src/main/java/com/zheng/fishagent/
 ```
 openspec/
 ├── project.md      项目定位、技术栈、约定
-├── specs/          已实现能力的正式规范（12 份，基线）
+├── specs/          已实现能力的正式规范（13 份，基线）
 └── changes/        进行中的变更提案
     └── archive/    已归档的变更
 ```

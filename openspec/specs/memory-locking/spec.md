@@ -5,11 +5,11 @@ TBD - created by archiving change add-memory-lock-spi. Update Purpose after arch
 ## Requirements
 ### Requirement: MemoryLock 是记忆层唯一的互斥扩展点
 
-`MemoryLock` SHALL 是声明 `boolean isDistributed()` 与 `<T> T execute(String resource, Duration timeout, Supplier<T> action)` 的接口。框架内所有 `ChatMemory` 实现的并发保护 SHALL 经由它，SHALL NOT 在记忆实现内部直接依赖 `synchronized` 或底层集合的线程安全语义。
+`MemoryLock` SHALL 是声明 `boolean isDistributed()` 与 `<T> T execute(AgentRunScope scope, Duration timeout, Supplier<T> action)` 的接口。框架内所有 `ChatMemoryView` 实现的并发保护 SHALL 经由它，SHALL NOT 在记忆实现内部直接依赖 `synchronized` 或底层集合的线程安全语义。
 
 #### Scenario: 接口暴露两个抽象方法
 - **WHEN** 检查 `MemoryLock` 的声明
-- **THEN** 它恰好暴露 `isDistributed()` 与 `execute(String, Duration, Supplier)` 两个抽象方法
+- **THEN** 它恰好暴露 `isDistributed()` 与 `execute(AgentRunScope, Duration, Supplier)` 两个抽象方法
 
 #### Scenario: 临界区的释放由实现配对
 - **WHEN** 通过 `execute` 执行的动作抛出异常
@@ -39,6 +39,10 @@ TBD - created by archiving change add-memory-lock-spi. Update Purpose after arch
 - **WHEN** 两个线程以同一资源标识进入 `execute`
 - **THEN** 两者的临界区不重叠
 
+#### Scenario: 工厂返回 JVM 级单例
+- **WHEN** 连续两次调用 `MemoryLock.local()`
+- **THEN** 返回同一个实例，使所有未配置锁的视图共享同一份锁表
+
 #### Scenario: 不同资源互不阻塞
 - **WHEN** 两个线程以不同资源标识进入 `execute`
 - **THEN** 两者可以同时处于临界区内
@@ -61,43 +65,35 @@ TBD - created by archiving change add-memory-lock-spi. Update Purpose after arch
 
 #### Scenario: 配置自定义锁后生效
 - **WHEN** 以自定义 `MemoryLock` 组装 Agent 并执行一次 run
-- **THEN** 该锁的 `execute` 被调用，且被保护的资源标识等于记忆的 `id()`
+- **THEN** 该锁的 `execute` 被调用，且被保护的资源为本次会话的 `AgentRunScope`
 
 #### Scenario: 传入 null 锁回退默认
 - **WHEN** 调用 `memoryLock(null)`
 - **THEN** 不抛异常，并使用内置本地实现
 
-### Requirement: LockedChatMemory 装饰后接口语义不变
+### Requirement: 并发保护内建于记忆视图
 
-`LockedChatMemory` SHALL 实现 `ChatMemory`，把 `add`、`messages`、`clear` 三次调用分别包在 `MemoryLock.execute` 内。其 `id()` SHALL 返回被包装记忆的标识。包装后 SHALL NOT 改变 `ChatMemory` 的任何既有语义。
-
-#### Scenario: 装饰后标识透传
-- **WHEN** 用 `LockedChatMemory.wrap(delegate, lock)` 包装一个标识为 `s1` 的记忆
-- **THEN** 包装结果的 `id()` 为 `s1`
+`DelegateMemoryView` SHALL 持有构造时注入的 `MemoryLock`，并把 `add`、`clear`、`history()`、`rawContext()` 四个访问分别包在 `MemoryLock.execute` 内。`memoryLock(null)` 时 SHALL 回退为 `MemoryLock.local()`，因此未配置锁的多个视图 SHALL 通过同一 JVM 级单例对同一作用域互斥。框架 SHALL NOT 再提供独立的加锁装饰器。
 
 #### Scenario: 读取操作也在锁内
-- **WHEN** 调用装饰后的 `messages()`
-- **THEN** 该调用经由 `MemoryLock.execute`，而非直接委托
+- **WHEN** 调用 `DelegateMemoryView` 的 `history()` 或 `context()`
+- **THEN** 该调用经由 `MemoryLock.execute`，而非直接访问存储
 
 #### Scenario: 锁被复用而非每次新建
-- **WHEN** 对同一装饰实例连续调用多次 `add`
+- **WHEN** 对同一视图实例连续调用多次 `add`
 - **THEN** 每次都使用构造时注入的同一个 `MemoryLock` 实例
 
-#### Scenario: 已装饰的记忆不被重复包裹
-- **WHEN** 把一个已是 `LockedChatMemory` 的实例传给再一层 `wrap`
-- **THEN** 不产生嵌套加锁
+#### Scenario: 两个视图共享同一资源时互斥
+- **WHEN** 两个 `DelegateMemoryView` 都未配置锁（各自回退 `MemoryLock.local()`）且作用域相同
+- **THEN** 它们的并发访问在同一个单例锁表下互斥，临界区不重叠
 
-### Requirement: 锁与装饰器可自由组合
+#### Scenario: 作用域缺失归入默认分区
+- **WHEN** 以 null 的 `AgentRunScope` 调用 `MemoryLock.execute`
+- **THEN** 不抛异常，且归入同一个默认分区
 
-`LockedChatMemory` SHALL 可包装任意 `ChatMemory` 实现，包括其它装饰器。`MessageWindowChatMemory` 与 `LockedChatMemory` SHALL 可任意顺序嵌套，且两者的效果不因顺序而丢失。
-
-#### Scenario: 与窗口装饰器嵌套
-- **WHEN** 以 `wrap(windowing(fileMemory, 20), lock)` 组合
-- **THEN** 读取时既受窗口裁剪，也经过锁
-
-#### Scenario: 反向嵌套同样可用
-- **WHEN** 以 `windowing(wrap(fileMemory, lock), 20)` 组合
-- **THEN** 实例构造成功，且 `messages()` 仍返回裁剪后的结果
+#### Scenario: 自定义视图可自带锁
+- **WHEN** 通过 `ReActAgent.Builder.memoryView(ChatMemoryView)` 指定自定义视图
+- **THEN** 锁由该视图自身决定，构建器的 `memoryLock(...)` 不参与
 
 ### Requirement: 分布式实现由使用者提供
 

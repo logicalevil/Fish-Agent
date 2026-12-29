@@ -14,7 +14,7 @@ Fish-Agent 是一个**轻量、可扩展的 Java Agent 框架 / SDK**，原生�
 
 1. **极简依赖**：运行时只依赖 Jackson（JSON 编解码），其余全部使用 JDK 自带的 `java.net.http`。任一新增依赖都需要充分的理由。
 2. **唯一入口 + 原生 Builder 并存**：`FishAgent.builder()` 是推荐入口；需要细粒度控制时直接用 `ReActAgent.builder()`、`OllamaChatModel.builder()`。
-3. **扩展点用接口，不用库**：`ChatModel`（模型）、`ChatMemory`（记忆）、`Tool`（工具）、`Tracer`（追踪）、`AgentListener`（事件）都是接口 SPI，默认实现零开销。
+3. **扩展点用接口，不用库**：`ChatModel`（模型）、`ChatMemoryView`（记忆）、`Tool`（工具）、`Tracer`（追踪）、`AgentListener`（事件）都是接口 SPI，默认实现零开销。
 4. **失败分层**：
    - 工具执行失败 → 转成错误文本回填给模型（可自愈）
    - 模型 / IO 失败 → 抛 `FishAgentException`（可重试）
@@ -39,27 +39,29 @@ Fish-Agent 是一个**轻量、可扩展的 Java Agent 框架 / SDK**，原生�
 ```
 com.zheng.fishagent
 ├── FishAgent            统一入口门面（静态工厂 + 嵌套 Builder）
-├── core/                FishAgentException
+├── core/                exception / constant / listener / lock / trace
 ├── message/             Role / Message / ToolCall（不可变值对象）
 ├── llm/                 ChatModel / ChatRequest / ChatResponse / StreamListener / TokenUsage
 │   └── ollama/          OllamaChatModel（唯一的 HTTP 实现）
 ├── tool/                Tool / ToolSpec / FunctionTool / MethodTool / ToolRegistry / ToolSchemaGenerator
 │   └── annotation/      @AgentTool / @ToolParam
-├── memory/              ChatMemory / InMemoryChatMemory / MessageWindowChatMemory / FileChatMemory
-│                        SummarizingChatMemory（摘要压缩）/ LockedChatMemory（加锁装饰器）
-│   └── lock/            MemoryLock（SPI）/ LocalMemoryLock（默认本地实现）
+├── memory/              ChatMemoryView（唯一入口）/ AbstractChatMemoryView / DelegateMemoryView
+│                        AgentRunScope / DefaultAgentRunScope
+│                        MessageStore / InMemoryMessageStore / StoredMessage
+│                        ContextTrimmer / DefaultContextTrimmer
+├── lock/                MemoryLock（SPI）/ LocalMemoryLock（默认本地实现）
 ├── prompt/              ReActPrompt / ReActOutputParser / ReActStep
 ├── agent/               Agent / ReActAgent / ToolCallMode / AgentResult
 │                        AgentListener / CompositeAgentListener
 │                        Tracer / Span / Spans / SimpleTracer
-├── util/                Json（共享 ObjectMapper）
+├── util/                Json / StringUtil
 └── example/             ConsoleChat / DemoTools / Calculator（演示，非框架核心）
 ```
 
 ## 构建与测试
 
 ```powershell
-mvn -f pom.xml clean test                    # 运行 86 个单元测试
+mvn -f pom.xml clean test                    # 运行 50 个单元测试
 mvn -f pom.xml clean package                 # 产出 jar + sources jar + javadoc jar
 mvn -f pom.xml clean install                 # 安装到本地仓库
 mvn -f pom.xml exec:java                     # 启动控制台示例（需本地 Ollama）
@@ -75,7 +77,7 @@ mvn -f pom.xml -Prelease clean deploy        # 发布到 Maven Central（需 GPG
 - Scenario 必须是**可验证的行为**，不是愿望。规范里的具体数字（消息条数、token 数、迭代数）都来自实际断言。
 - 规范记录**现状**；对已知取舍要写明理由与边界，不要粉饰成理想行为。
 - 语言：正文用中文，`SHALL` / `MUST` / `WHEN` / `THEN` 保留英文（对齐 RFC 2119 的强度语义，也便于检索）。
-- 现有 14 份规范的能力清单：
+- 现有 13 份规范的能力清单：
 
 | 能力 | 覆盖范围 |
 | --- | --- |
@@ -85,9 +87,8 @@ mvn -f pom.xml -Prelease clean deploy        # 发布到 Maven Central（需 GPG
 | `tool-registry` | 工具注册、去重、注解扫描、反射调用、Lambda 工具 |
 | `tool-schema-generation` | Java 类型 ↔ JSON Schema 双向映射与参数转换 |
 | `tool-call-resilience` | 工具异常兜底、未知工具、死循环检测、参数名纠正 |
-| `conversation-memory` | 记忆抽象与三种实现（内存 / 窗口 / JSONL 文件） |
-| `memory-locking` | 记忆并发保护 SPI（MemoryLock / LocalMemoryLock / LockedChatMemory） |
-| `context-summarization` | 摘要压缩（SummarizingChatMemory）触发、回退与组合 |
+| `conversation-memory` | 记忆视图接口、消息存储、作用域与滑动窗口裁剪 |
+| `memory-locking` | 记忆并发保护 SPI（MemoryLock / LocalMemoryLock / DelegateMemoryView 内建锁） |
 | `ollama-model-adapter` | Ollama 协议适配、同步与流式解析、错误映射 |
 | `agent-events` | 事件契约、触发时序、组合监听器语义 |
 | `streaming-answer-gate` | 文本模式的流式最终答案门控 |
@@ -108,7 +109,7 @@ mvn -f pom.xml -Prelease clean deploy        # 发布到 Maven Central（需 GPG
 
 | 取舍 | 现状 | 理由 |
 | --- | --- | --- |
-| 非线程安全 | `ReActAgent` 绑定单个 `ChatMemory`，无内部同步 | 并发安全留给调用方：每会话一个实例，或自行加锁 |
+| 非线程安全 | `ReActAgent` 绑定单个 `ChatMemoryView`，无内部同步 | 并发安全留给调用方：每会话一个实例，或自行加锁 |
 | 提示词快照冻结 | 运行期新增工具对模型不可见 | 避免每次 run 重算提示词；正常用法下工具集构建期固定 |
 | 监听器异常不隔离 | `CompositeAgentListener` 中一个抛异常会中断后续转发 | 与普通 Java 调用语义一致，问题立刻暴露；需隔离者自行 try/catch |
 | 无结构化错误码 | `FishAgentException.wrap()` 只保留消息与 cause | 当前能力边界，补错误码体系属新功能 |

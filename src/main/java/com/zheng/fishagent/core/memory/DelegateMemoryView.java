@@ -72,6 +72,11 @@ public class DelegateMemoryView extends AbstractChatMemoryView {
     }
 
     @Override
+    public AgentRunScope scope() {
+        return agentRunScope;
+    }
+
+    @Override
     public void add(Message message) {
         if (message == null) {
             return;

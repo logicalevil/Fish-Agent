@@ -21,6 +21,12 @@ import java.util.function.Supplier;
  */
 final class LocalMemoryLock implements MemoryLock {
 
+    /** JVM 级单例：所有未显式配置锁的视图共享同一份锁表。 */
+    static final LocalMemoryLock INSTANCE = new LocalMemoryLock();
+
+    private LocalMemoryLock() {
+    }
+
     private final ConcurrentHashMap<String, ReentrantLock> locks = new ConcurrentHashMap<>();
 
     @Override

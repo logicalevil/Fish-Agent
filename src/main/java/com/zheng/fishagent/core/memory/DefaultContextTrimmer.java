@@ -13,8 +13,9 @@ import java.util.List;
  * <ol>
  *   <li>{@link Role#SYSTEM} 消息不参与计数，始终保留在最前面；</li>
  *   <li>其余消息只取最近 {@code maxMessages} 条；</li>
- *   <li>若窗口起点落在 {@link Role#TOOL} 消息上，向前扩展到配对的助手消息
- *       （工具结果不能先于发起它的助手消息出现），因此实际条数可能略微超出窗口。</li>
+ *   <li>若窗口起点落在 {@link Role#TOOL} 消息上，向前扩展到最近的助手消息
+ *       （工具结果不能先于发起它的助手消息出现），因此实际条数可能略微超出窗口；
+ *       回退以最近的助手消息为界，不会无限向前吞并整段历史。</li>
  * </ol>
  * 纯函数：不修改入参，返回不可变列表。
  */
@@ -61,9 +62,23 @@ public final class DefaultContextTrimmer implements ContextTrimmer {
         }
 
         int start = Math.max(0, others.size() - maxMessages);
-        // 起点是工具结果时，向前找发起它的助手消息，保证「助手 → 工具结果」配对完整
-        while (start > 0 && others.get(start).role() == Role.TOOL) {
-            start--;
+        // 起点是工具结果时，向前找到发起它的助手消息（最近一条 ASSISTANT），
+        // 保证「助手 → 工具结果」配对完整。最多回退到最近的助手消息为止，
+        // 而不是一路退到第一条消息——避免窗口退化为全量返回。
+        if (start > 0 && others.get(start).role() == Role.TOOL) {
+            while (start > 0 && others.get(start).role() == Role.TOOL) {
+                start--;
+            }
+            // 仍处在非助手消息上（例如连续的 USER）时，再退到最近的助手消息
+            if (start > 0 && others.get(start).role() != Role.ASSISTANT) {
+                int cursor = start;
+                while (cursor > 0 && others.get(cursor).role() != Role.ASSISTANT) {
+                    cursor--;
+                }
+                if (others.get(cursor).role() == Role.ASSISTANT) {
+                    start = cursor;
+                }
+            }
         }
 
         List<Message> result = new ArrayList<>(systems.size() + others.size() - start);

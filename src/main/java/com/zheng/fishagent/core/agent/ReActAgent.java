@@ -574,10 +574,15 @@ public final class ReActAgent implements Agent {
 
         /**
          * 会话标识。仅在未通过 {@link #memoryView(ChatMemoryView)} 指定视图时生效，
-         * 用于给默认视图划分存储分区——相同标识的多个 Agent 共享同一份会话历史。
+         * 用于给默认视图划分存储分区。
          * <p>
-         * 缺省为 {@code default}：此时每个 Agent 实例各自持有一份独立视图，
-         * 不与其他实例共享。
+         * <b>注意</b>：默认视图的底层 {@link InMemoryMessageStore} 是<b>每个 Agent 实例各自新建</b>的，
+         * 因此即便两个 Agent 传入相同的 {@code sessionId}，它们的历史也<b>互不可见</b>——
+         * 这里的标识只用于同一实例内部的隔离与锁分区，不是跨实例共享。
+         * 若需跨实例共享同一份历史，应通过 {@link #memoryView(ChatMemoryView)} 注入
+         * 一个共享存储实例的视图。
+         * <p>
+         * 缺省为 {@code default}。
          */
         public Builder sessionId(String sessionId) {
             this.sessionId = sessionId;

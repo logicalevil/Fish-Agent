@@ -10,7 +10,7 @@
 
 #### Scenario: 用自定义模型与注解工具组装 Agent
 - **WHEN** 调用 `FishAgent.builder().model(model).toolBean(new MathTools()).session("facade-test").streaming(false).build()`
-- **THEN** `build()` 返回一个 `Agent`，其 `memory().id()` 为 `"facade-test"`
+- **THEN** `build()` 返回一个 `Agent`，其 `memoryView()` 返回非 null 的 `ChatMemoryView`
 - **AND** 随后的 `run("1+2 等于几")` 使用传入的模型以及从注解 Bean 注册的工具
 
 #### Scenario: 组装一个由本地 Ollama 模型支撑的 Agent
@@ -53,7 +53,7 @@
 
 #### Scenario: 默认会话记忆保留 20 条窗口
 - **WHEN** 调用 `FishAgent.builder().ollama("qwen2.5:7b").session("user-42").build()`
-- **THEN** 生成的记忆最多返回最近 20 条非 SYSTEM 消息，外加全部 SYSTEM 消息
+- **THEN** 生成的记忆 `context()` 最多返回最近 20 条非 SYSTEM 消息，外加全部 SYSTEM 消息
 
 #### Scenario: 默认锁为本地实现
 - **WHEN** 调用 `FishAgent.builder().ollama("qwen2.5:7b").build()` 且未配置锁
@@ -93,7 +93,7 @@
 
 ### Requirement: 门面支持配置记忆锁
 
-`FishAgent.Builder` SHALL 提供 `memoryLock(MemoryLock)`，把锁传递给 `ReActAgent`，并 SHALL 通过 `LockedChatMemory` 包裹配置的记忆。未调用时 SHALL 使用默认本地实现，且 SHALL NOT 因此改变既有的记忆语义。
+`FishAgent.Builder` SHALL 提供 `memoryLock(MemoryLock)`，把锁传递给 `ReActAgent`，由其默认记忆视图 `DelegateMemoryView` 内核使用。未调用时 SHALL 使用默认本地实现，且 SHALL NOT 因此改变既有的记忆语义。
 
 #### Scenario: 配置跨进程锁
 - **WHEN** 调用 `.memoryLock(redissonMemoryLock).build()`
@@ -103,7 +103,7 @@
 - **WHEN** 不调用 `memoryLock(...)`
 - **THEN** 记忆的读写结果与配置前完全一致
 
-#### Scenario: 记忆标识在装饰后透传
-- **WHEN** 调用 `.session("user-42").memoryLock(lock).build()`
-- **THEN** `memory().id()` 仍为 `"user-42"`
+#### Scenario: 自定义记忆视图时门面锁不生效
+- **WHEN** 调用 `.session("user-42").memoryLock(lock).memoryView(customView).build()`
+- **THEN** Agent 使用 `customView`，门面的 `memoryView(...)` 优先级高于 `session(...)` 与 `memoryLock(...)`
 

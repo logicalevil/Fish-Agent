@@ -19,6 +19,10 @@ import java.util.function.Supplier;
  * 并发访问时，需要自行实现本接口并提供跨进程互斥，然后在构建 Agent 时通过
  * {@code memoryLock(...)} 注入。
  * <p>
+ * 除 {@link #local()} 外，实现类无需关心「默认本地锁」的细节：默认锁由接口的
+ * 静态工厂统一提供，自定义实现只需实现 {@link #isDistributed()} 与
+ * {@link #execute} 两个抽象方法。
+ * <p>
  * <b>实现注意事项</b>：
  * <ul>
  *   <li>{@link #execute} 必须在异常路径下也释放锁（用 {@code try/finally}）；</li>
@@ -55,12 +59,17 @@ public interface MemoryLock {
 
     /**
      * 默认实现：按资源标识维护 {@link java.util.concurrent.locks.ReentrantLock}，
-     * 仅在当前进程内互斥。
+     * 仅在当前 JVM 内互斥。
      * <p>
      * 未显式配置锁时，框架使用本方法返回的实现，因此不配锁的用法开箱可用。
      * 它不引入 Jackson 之外的运行时依赖。
+     * <p>
+     * <b>返回 JVM 级单例</b>：本方法总是返回同一实例，所有未显式配置锁的记忆视图
+     * 共享同一份锁表，从而对同一个 {@link AgentRunScope#toKey()} 的并发访问互斥——
+     * 这正是「本地锁」应有的语义。若需要跨 JVM 互斥，请自行实现本接口并通过
+     * {@code memoryLock(...)} 注入。
      */
     static MemoryLock local() {
-        return new LocalMemoryLock();
+        return LocalMemoryLock.INSTANCE;
     }
 }

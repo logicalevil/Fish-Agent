@@ -10,6 +10,9 @@ import com.zheng.fishagent.core.constant.Role;
  * 上一轮写入的消息就读不到了，{@link ChatMemoryView#clear()} 也只能清掉当前 run。
  * <p>
  * {@code role} 若为空则按 {@link Role#USER} 处理，避免 {@code null} 直接拼进键里。
+ * <p>
+ * {@code userId} 为空时 {@link #toKey()} 形如 {@code "_s1"}（带前导下划线）——
+ * 这是允许的：无用户维度的场景下，会话标识本身就是分区键的唯一维度。
  */
 public record DefaultAgentRunScope(String sessionId, Role role, String runId, String userId)
         implements AgentRunScope {

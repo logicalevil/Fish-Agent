@@ -100,7 +100,7 @@
 
 ### Requirement: Agent 实例有状态且非线程安全
 
-`ReActAgent` SHALL 绑定单个 `ChatMemory` 实例，并 SHALL 被标注为不可并发使用。框架 SHALL NOT 创建线程，SHALL NOT 自行发起同步。当调用方配置了 `MemoryLock` 时，记忆的互斥 SHALL 由该锁承担，而非由框架在 `ReActAgent` 内自行加锁。
+`ReActAgent` SHALL 绑定单个 `ChatMemoryView` 实例，并 SHALL 被标注为不可并发使用。框架 SHALL NOT 创建线程，SHALL NOT 自行发起同步。默认视图为 `DelegateMemoryView`，其内部持有 `MemoryLock` 保护记忆读写，而非由框架在 `ReActAgent` 内自行加锁。
 
 #### Scenario: 记忆按 Agent 实例绑定
 - **WHEN** 以不同的会话标识组装两个 Agent
@@ -116,15 +116,15 @@
 
 #### Scenario: 配置锁后记忆访问经过该锁
 - **WHEN** 以自定义 `MemoryLock` 构建 Agent 并执行一次 run
-- **THEN** 该锁的 `execute` 被调用，且被保护的资源标识等于记忆的 `id()`
+- **THEN** 该锁的 `execute` 被调用，且被保护的资源为本次会话的 `AgentRunScope`
 
 ### Requirement: Agent 暴露自身配置并支持重置
 
-`Agent` SHALL 暴露 `memory()`、`systemPrompt()`、`tools()`、`run(String, AgentListener)`，并 SHALL 提供默认的 `reset()` 用于清空会话记忆。
+`Agent` SHALL 暴露 `memoryView()`、`systemPrompt()`、`tools()`、`run(String, AgentListener)`，并 SHALL 提供默认的 `reset()` 用于清空会话记忆。
 
 #### Scenario: 重置清空对话历史
 - **WHEN** 在一次完成的 run 之后调用 `reset()`
-- **THEN** `memory().isEmpty()` 为 true
+- **THEN** `memoryView().isEmpty()` 为 true
 
 ### Requirement: 系统提示词惰性计算并在首次使用后冻结
 
@@ -140,7 +140,7 @@
 
 ### Requirement: 系统提示词按请求前置且从不落库到记忆
 
-系统提示词 SHALL 在构造每次模型请求时前置，且 SHALL NOT 写入 `ChatMemory`，从而避免被窗口裁剪逻辑当作普通对话消息处理。
+系统提示词 SHALL 在构造每次模型请求时前置，且 SHALL NOT 写入 `ChatMemoryView`，从而避免被窗口裁剪逻辑当作普通对话消息处理。
 
 #### Scenario: 记忆中没有由 Agent 添加的系统消息
 - **WHEN** 一次 run 结束并检查记忆

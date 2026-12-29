@@ -14,7 +14,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -242,11 +242,50 @@ class LocalMemoryLockTest {
     }
 
     @Test
-    void 工厂每次应返回独立实例() {
+    void 工厂应返回同一单例实例() {
         MemoryLock a = MemoryLock.local();
         MemoryLock b = MemoryLock.local();
 
         assertFalse(a.isDistributed());
-        assertNotSame(a, b, "每次调用应返回新实例");
+        assertSame(a, b, "local() 应返回 JVM 级单例，保证本地锁语义");
+    }
+
+    @Test
+    void 不同视图共享同一把锁时同一资源应互斥() throws Exception {
+        CountDownLatch start = new CountDownLatch(1);
+        AtomicInteger inside = new AtomicInteger();
+        AtomicBoolean overlapped = new AtomicBoolean(false);
+        CountDownLatch done = new CountDownLatch(2);
+
+        Runnable task = () -> {
+            try {
+                start.await();
+                MemoryLock.local().execute(scope("shared"), WAIT, () -> {
+                    if (inside.incrementAndGet() > 1) {
+                        overlapped.set(true);
+                    }
+                    try {
+                        Thread.sleep(50);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                    inside.decrementAndGet();
+                    return null;
+                });
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } finally {
+                done.countDown();
+            }
+        };
+
+        Thread a = new Thread(task);
+        Thread b = new Thread(task);
+        a.start();
+        b.start();
+        start.countDown();
+
+        assertTrue(done.await(10, TimeUnit.SECONDS));
+        assertFalse(overlapped.get(), "共享 local() 单例时同一资源临界区不应重叠");
     }
 }
