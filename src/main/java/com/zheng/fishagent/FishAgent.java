@@ -89,6 +89,7 @@ public final class FishAgent {
         private Double temperature;
         private Tracer tracer = Tracer.NOOP;
         private MemoryLock memoryLock = MemoryLock.local();
+        private boolean spiTools = true;
 
         private Builder() {
         }
@@ -157,6 +158,30 @@ public final class FishAgent {
             if (registry != null) {
                 registry.all().forEach(this.registry::register);
             }
+            return this;
+        }
+
+        /**
+         * 通过 {@link java.util.ServiceLoader} 自动发现并注册 classpath 上
+         * 所有 jar 中声明的 {@link com.zheng.fishagent.core.tool.ToolProvider} 所提供的工具。
+         * <p>
+         * 自 SPI 自动扫描默认开启后，本方法等价于「显式确保已扫描」：可安全重复调用，
+         * 不会因同名工具被重复注册而报错。
+         */
+        public Builder toolsFromSpi() {
+            registry.registerSpi();
+            return this;
+        }
+
+        /**
+         * 是否自动发现 classpath 上的 {@link com.zheng.fishagent.core.tool.ToolProvider} 并注册其工具。
+         * <p>
+         * 默认 {@code true}：第三方 jar 通过 {@code META-INF/services} 声明后，
+         * 引入即生效，宿主无需调用 {@link #toolsFromSpi()}。
+         * 设为 {@code false} 可完全关闭自动扫描。
+         */
+        public Builder spiTools(boolean spiTools) {
+            this.spiTools = spiTools;
             return this;
         }
 
@@ -282,6 +307,7 @@ public final class FishAgent {
                     .maxRepeatedToolCalls(maxRepeatedToolCalls)
                     .tracer(tracer)
                     .memoryLock(memoryLock)
+                    .spiTools(spiTools)
                     .sessionId(sessionId)
                     .trimmer(new DefaultContextTrimmer(windowSize));
             if (memoryView != null) {

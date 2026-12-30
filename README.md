@@ -11,6 +11,7 @@ Fish-Agent 让你用几行代码把大模型变成能**调用工具、记住上�
 - **轻依赖**：运行时仅需 Jackson（JSON），无 Spring、无其它重量级依赖。
 - **双模式工具调用**：原生 Tool Calling（结构化 `tool_calls`）与文本 ReAct（提示词约定 `Thought / Action / Action Input`）可切换。
 - **两种工具写法**：注解式 `@AgentTool`（反射生成 JSON Schema + 自动类型转换）或 Lambda 式 `FunctionTool`。
+- **SPI 工具自动发现**：第三方 jar 可通过 `META-INF/services` 声明 `ToolProvider`，宿主引入 jar 即可自动生效（默认开启，可用 `spiTools(false)` 关闭），无需手工注册。
 - **记忆系统**：内存记忆、滑动窗口裁剪、JSONL 文件持久化，可自由组合。
 - **流式输出**：SSE/NDJSON 逐 token 回调，文本模式下带「最终答案门控」，不会泄露中间推理。
 - **健壮性**：迭代轮数上限、重复调用判死循环、工具异常转为错误文本自愈、参数名容错。
@@ -128,8 +129,57 @@ Agent agent = FishAgent.builder()
         .tool(tool)                       // 单个 Tool
         .toolBean(new MyTools())          // 注解式 Bean
         .tools(toolA, toolB)              // 批量
+        .toolsFromSpi()                   // 自动发现 jar 中的 ToolProvider（可选）
         .build();
 ```
+
+### SPI 自动发现（jar 级扩展）
+
+第三方 jar 想让自己的工具「装上即用」，不必让宿主逐个 `import`：
+
+1. **实现 `ToolProvider`**：返回 `Tool` 实现或含 `@AgentTool` 的 Bean 均可。
+
+```java
+import com.zheng.fishagent.core.tool.ToolProvider;
+import java.util.List;
+
+public class MyToolsProvider implements ToolProvider {
+    @Override
+    public List<Object> provide() {
+        return List.of(new MyTools(), myFunctionTool);
+    }
+}
+```
+
+2. **声明服务文件** `src/main/resources/META-INF/services/com.zheng.fishagent.core.tool.ToolProvider`：
+
+```
+com.mylib.MyToolsProvider
+```
+
+（若用 JPMS 具名模块，改为在 `module-info.java` 里 `provides com.zheng.fishagent.core.tool.ToolProvider with com.mylib.MyToolsProvider;` 并 `requires transitive com.zheng.fishagent;`。）
+
+3. **宿主导入**：对 fish-agent 的依赖声明为 `provided`（编译期需要，运行期由宿主提供，避免重复打包）。把第三方 jar 加入宿主 classpath 即可——**默认自动扫描，无需在宿主代码里调用任何方法**：
+
+```java
+// 引入 jar 即生效，这样写即可
+Agent agent = FishAgent.builder()
+        .ollama("qwen2.5:7b")
+        .build();
+```
+
+如需显式关闭自动扫描：`.spiTools(false)`。也可保留旧式显式调用 `toolsFromSpi()`（幂等，安全）。
+
+要点：
+
+- **自动开启**：`ReActAgent.Builder` / `FishAgent.Builder` 默认 `spiTools(true)`，构建 Agent 时自动 `ServiceLoader` 扫描 classpath 上的 `ToolProvider`。第三方 jar 只要在 classpath 上，工具即被注册——宿主零改动。
+- **关闭**：`.spiTools(false)` 后行为与未引入 SPI 时完全一致。
+- **`ToolProvider.provide()`** 返回的元素按类型处理：`Tool` 直接注册，其余按 `@AgentTool` 扫描。`null` 列表或 `null` 元素被安全忽略。
+- **快速失败**：provider 实例化失败、`provide()` 抛异常会抛 `FishAgentException` 并指明出错类，不会静默丢掉整个扩展。
+- **幂等**：`registerSpi()` 对同一注册表重复调用不会因重名报错；`toolsFromSpi()` 与自动扫描可安全共存。
+- **与既有注册共存**：可同时 `.toolBean(...)`、自动扫描混用；同名工具仍按 `ToolRegistry` 规则冲突报错。
+- **跨 classloader**：需要显式指定类加载器时用 `new ToolRegistry().registerSpi(classLoader)`。
+- **Web / Spring Boot 场景**：第三方 jar 作为普通依赖加入后，`ServiceLoader` 通过线程上下文类加载器即可发现，无需额外配置；fat jar（`BOOT-INF/lib/*`）同样可被发现。
 
 ---
 
@@ -465,6 +515,7 @@ src/main/java/com/zheng/fishagent/
 ├── llm/        ChatModel / ChatRequest / ChatResponse / StreamListener / TokenUsage
 │   └── ollama/ OllamaChatModel
 ├── tool/       Tool / ToolSpec / FunctionTool / MethodTool / ToolRegistry / ToolSchemaGenerator
+│   │           ToolProvider（SPI 扩展点）
 │   └── annotation/ @AgentTool / @ToolParam
 ├── memory/     ChatMemoryView / DelegateMemoryView / AbstractChatMemoryView
 │   │           MessageStore / InMemoryMessageStore / AgentRunScope

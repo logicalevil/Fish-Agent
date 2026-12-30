@@ -2,7 +2,7 @@
 
 ## Purpose
 
-定义工具注册表的契约：工具如何注册与去重、注解方法如何被扫描、反射调用如何完成参数转换、以及 Lambda 式工具如何声明。
+定义工具注册表的契约：工具如何注册与去重、注解方法如何被扫描、反射调用如何完成参数转换、Lambda 式工具如何声明，以及如何通过 SPI 自动发现 jar 中的工具。
 
 ## Requirements
 
@@ -146,3 +146,43 @@
 #### Scenario: 完整 Schema 可替换声明的参数
 - **WHEN** 以一份完整的对象 Schema 调用 `parameters(Map)`
 - **THEN** 该 Schema 被原样发布，且其中的 `properties` 与 `required` 保持同步
+
+### Requirement: 通过 SPI 自动发现并注册 jar 中的工具
+
+`ToolRegistry` SHALL 通过 `java.util.ServiceLoader` 加载 classpath 上的 `ToolProvider` 实现，并注册每个 provider 提供的对象：实现 `Tool` 的直接注册，其它对象按注解 Bean 规则扫描。`ToolProvider` 的返回值中的 `null` 元素与返回 `null` 的列表 SHALL 被安全忽略；provider 无法实例化、`provide()` 抛出异常或返回无法注册的对象时，SHALL 快速失败并抛出 `FishAgentException`，消息中指明出错的 provider 类名。`registerSpi(ClassLoader)` SHALL 支持显式指定类加载器，传入 `null` 时回退为 `ToolProvider` 所属类加载器。`registerSpi()` SHALL 对同一注册表幂等：重复调用不因工具名重复而失败。
+
+#### Scenario: jar 中的 provider 声明的工具被自动注册
+- **WHEN** classpath 上存在 `META-INF/services/com.zheng.fishagent.core.tool.ToolProvider` 声明，且其实现返回一个 `Tool` 与一个含 `@AgentTool` 方法的 Bean
+- **THEN** 调用 `registerSpi()` 后，注册表包含这两个工具，且可通过 `execute` 正常调用
+
+#### Scenario: provider 返回 null 或含 null 元素列表
+- **WHEN** 某个 provider 的 `provide()` 返回 `null`，另一个返回含 `null` 元素的列表
+- **THEN** `registerSpi()` 不抛异常，且含 `null` 的列表中非 null 的元素仍被注册
+
+#### Scenario: provider 内部抛出异常
+- **WHEN** 某个 provider 的 `provide()` 抛出运行时异常
+- **THEN** `registerSpi()` 抛出 `FishAgentException`，消息指明出错的 provider 类名
+
+#### Scenario: 未声明任何 SPI 时为空操作
+- **WHEN** classpath 上没有任何 `ToolProvider` 声明
+- **THEN** `registerSpi()` 不抛异常且注册表保持不变
+
+#### Scenario: 重复扫描幂等
+- **WHEN** 对同一注册表两次调用 `registerSpi()`
+- **THEN** 第二次调用不抛异常，工具数量保持不变
+
+### Requirement: 构建 Agent 时默认自动扫描 SPI 工具
+
+`ReActAgent.Builder` 与 `FishAgent.Builder` SHALL 默认自动发现并注册 classpath 上的 `ToolProvider` 工具（`spiTools(true)`），使第三方 jar 引入即生效、宿主零改动。`spiTools(false)` SHALL 完全关闭该自动扫描，此时行为与未引入 SPI 时一致。
+
+#### Scenario: 默认启用自动扫描
+- **WHEN** classpath 上存在 `ToolProvider` 声明，且用 `ReActAgent.builder().model(model)` 构建 Agent 时未调用 `spiTools(...)`
+- **THEN** 所得 `Agent.tools()` 包含该 provider 提供的工具
+
+#### Scenario: 关闭自动扫描
+- **WHEN** 调用 `ReActAgent.builder().model(model).spiTools(false)` 构建 Agent
+- **THEN** 所得 `Agent.tools()` 不包含任何 SPI 提供的工具
+
+#### Scenario: 门面构建同样自动扫描
+- **WHEN** 用 `FishAgent.builder().model(model).build()` 构建 Agent 且未显式注册工具
+- **THEN** 所得 `Agent.tools()` 包含 classpath 上 `ToolProvider` 提供的工具

@@ -133,6 +133,11 @@ public final class ReActAgent implements Agent {
         this.model = Objects.requireNonNull(builder.model, "model 不能为空");
         // 以下三项均为可选，缺省时回退到安全默认值，避免调用方做空判断
         this.tools = builder.tools == null ? new ToolRegistry() : builder.tools;
+        // 默认自动发现 classpath 上的 ToolProvider（jar 级工具扩展）：引入即生效，宿主零改动。
+        // 设置为 false 时完全关闭，行为与引入 SPI 前一致。
+        if (builder.spiTools) {
+            this.tools.registerSpi();
+        }
         // 记忆统一经 ChatMemoryView 访问：未显式配置时退化为进程内存储 + 默认裁剪器，
         // 否则 doRun 首行写用户输入就会 NPE。
         // 锁在这一层注入：DelegateMemoryView 用它保护「落库 + 内存缓冲」的一致性
@@ -551,6 +556,7 @@ public final class ReActAgent implements Agent {
         private boolean streaming = true;
         private ToolCallMode mode = ToolCallMode.NATIVE_TOOLS;
         private Tracer tracer = Tracer.NOOP;
+        private boolean spiTools = true;
 
         /** 未配置 {@link #memoryView} 时，用它作为存储分区键 */
         private String sessionId;
@@ -569,6 +575,17 @@ public final class ReActAgent implements Agent {
 
         public Builder tools(ToolRegistry tools) {
             this.tools = tools;
+            return this;
+        }
+
+        /**
+         * 是否自动发现 classpath 上的 {@link com.zheng.fishagent.core.tool.ToolProvider} 并注册其工具。
+         * <p>
+         * 默认 {@code true}：第三方 jar 通过 {@code META-INF/services} 声明后，引入即生效，宿主零改动。
+         * 设为 {@code false} 可完全关闭 SPI 扫描（此时行为与未引入 SPI 时一致）。
+         */
+        public Builder spiTools(boolean spiTools) {
+            this.spiTools = spiTools;
             return this;
         }
 

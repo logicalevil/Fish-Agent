@@ -62,4 +62,19 @@ class FishAgentTest {
         FishAgentException error = assertThrows(FishAgentException.class, () -> FishAgent.builder().build());
         assertTrue(error.getMessage().contains("未指定模型"));
     }
+
+    @Test
+    void 门面应能通过SPI自动注册工具() {
+        FakeChatModel model = new FakeChatModel().thenText("ok");
+        // 本模块测试 classpath 上没有 META-INF/services 声明，toolsFromSpi() 应为空操作而非抛异常
+        Agent agent = FishAgent.builder()
+                .model(model)
+                .toolsFromSpi()
+                .session("spi-facade-test")
+                .streaming(false)
+                .build();
+
+        assertTrue(agent.tools().isEmpty());
+        assertTrue(agent.run("hi").success());
+    }
 }

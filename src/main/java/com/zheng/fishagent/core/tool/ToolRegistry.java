@@ -11,6 +11,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.ServiceConfigurationError;
+import java.util.ServiceLoader;
 
 /**
  * 工具注册表：负责收集工具、上报 Schema、并把模型的调用路由到具体实现。
@@ -21,6 +23,13 @@ public final class ToolRegistry {
             "input", "action_input", "argument", "arguments", "arg", "query", "value", "params", "request");
 
     private final Map<String, Tool> tools = new LinkedHashMap<>();
+
+    /**
+     * 是否已经执行过一次 SPI 发现。用于保证 {@link #registerSpi()} 的幂等性——
+     * 自动扫描默认开启后，同一注册表可能被手动与自动各扫一次，重复注册同名工具会误报冲突。
+     * 按注册表实例而非全局判定，因此每个新注册表仍会重新发现一次。
+     */
+    private boolean spiLoaded;
 
     /**
      * 注册一个工具。
@@ -79,6 +88,69 @@ public final class ToolRegistry {
             AgentTool annotation = method.getAnnotation(AgentTool.class);
             String description = annotation.description().isBlank() ? annotation.value() : annotation.description();
             register(MethodTool.from(bean, method, annotation.name(), description));
+        }
+        return this;
+    }
+
+    /**
+     * 通过 {@link ServiceLoader} 加载全部 {@link ToolProvider} 并注册其提供的工具。
+     * <p>
+     * 这是 jar 级工具自动发现的入口：第三方 jar 在
+     * {@code META-INF/services/com.zheng.fishagent.core.tool.ToolProvider}
+     * 中声明实现类后，宿主只需调用本方法即可把其中的工具装入注册表。
+     * <p>
+     * 每个 provider 的 {@link ToolProvider#provide()} 返回值中的元素会按类型分别处理：
+     * 实现 {@link Tool} 的直接注册，其它对象按 {@link #register(Object)} 的注解 Bean 规则扫描。
+     * provider 无法实例化或返回非法内容时快速失败，抛出 {@link FishAgentException} 并指明出错类。
+     */
+    public ToolRegistry registerSpi() {
+        return registerSpi(Thread.currentThread().getContextClassLoader());
+    }
+
+    /**
+     * 使用指定 {@link ClassLoader} 做 SPI 发现，便于在容器或多类加载器环境中显式控制可见性。
+     */
+    public ToolRegistry registerSpi(ClassLoader classLoader) {
+        if (spiLoaded) {
+            return this;
+        }
+        spiLoaded = true;
+        ClassLoader loader = classLoader == null ? ToolProvider.class.getClassLoader() : classLoader;
+        ServiceLoader<ToolProvider> serviceLoader = ServiceLoader.load(ToolProvider.class, loader);
+        var iterator = serviceLoader.iterator();
+        while (true) {
+            ToolProvider provider;
+            try {
+                if (!iterator.hasNext()) {
+                    break;
+                }
+                provider = iterator.next();
+            } catch (ServiceConfigurationError e) {
+                throw FishAgentException.wrap("加载工具 SPI 失败", e);
+            }
+            List<Object> provided;
+            try {
+                provided = provider.provide();
+            } catch (RuntimeException | Error e) {
+                throw FishAgentException.wrap("工具 SPI provider " + provider.getClass().getName() + " 提供工具失败", e);
+            }
+            if (provided == null) {
+                continue;
+            }
+            for (Object item : provided) {
+                if (item == null) {
+                    continue;
+                }
+                try {
+                    if (item instanceof Tool tool) {
+                        register(tool);
+                    } else {
+                        register(item);
+                    }
+                } catch (RuntimeException e) {
+                    throw FishAgentException.wrap("工具 SPI provider " + provider.getClass().getName() + " 注册工具失败", e);
+                }
+            }
         }
         return this;
     }

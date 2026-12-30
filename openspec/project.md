@@ -43,8 +43,9 @@ com.zheng.fishagent
 ├── message/             Role / Message / ToolCall（不可变值对象）
 ├── llm/                 ChatModel / ChatRequest / ChatResponse / StreamListener / TokenUsage
 │   └── ollama/          OllamaChatModel（唯一的 HTTP 实现）
-├── tool/                Tool / ToolSpec / FunctionTool / MethodTool / ToolRegistry / ToolSchemaGenerator
-│   └── annotation/      @AgentTool / @ToolParam
+    ├── tool/                Tool / ToolSpec / FunctionTool / MethodTool / ToolRegistry / ToolSchemaGenerator
+    │   │                    ToolProvider（SPI 扩展点）
+    │   └── annotation/      @AgentTool / @ToolParam
 ├── memory/              ChatMemoryView（唯一入口）/ AbstractChatMemoryView / DelegateMemoryView
 │                        AgentRunScope / DefaultAgentRunScope
 │                        MessageStore / InMemoryMessageStore / StoredMessage

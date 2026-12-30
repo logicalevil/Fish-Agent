@@ -61,7 +61,7 @@
 
 ### Requirement: 门面提供工具注册快捷方法
 
-`FishAgent.Builder` SHALL 提供 `tool(Tool)`、`tools(Tool...)`、`toolBean(Object)`、`tools(ToolRegistry)` 用于注册工具；`FishAgent.toolRegistry()` SHALL 返回一个新的空注册表，供偏好先增量注册再组装的调用方使用。
+`FishAgent.Builder` SHALL 提供 `tool(Tool)`、`tools(Tool...)`、`toolBean(Object)`、`tools(ToolRegistry)` 用于注册工具；`FishAgent.toolRegistry()` SHALL 返回一个新的空注册表，供偏好先增量注册再组装的调用方使用；`toolsFromSpi()` SHALL 等价于对内部注册表调用 `ToolRegistry.registerSpi()`，自动发现 classpath 上 jar 中声明的 `ToolProvider` 所提供的工具。`FishAgent.Builder` SHALL 默认自动扫描 SPI 工具（`spiTools(true)`），并可经 `spiTools(false)` 关闭。
 
 #### Scenario: 通过预先构建的注册表注册工具
 - **WHEN** 调用方用 `FishAgent.toolRegistry()` 得到 `ToolRegistry`、在其上注册工具、再传给 `.tools(registry)`
@@ -70,6 +70,14 @@
 #### Scenario: 容忍 null 注册表
 - **WHEN** 调用 `FishAgent.builder().tools((ToolRegistry) null)`
 - **THEN** 不抛异常，且该次调用不贡献任何工具
+
+#### Scenario: 默认自动扫描 SPI 工具
+- **WHEN** classpath 上存在 `ToolProvider` 声明，且用 `FishAgent.builder().model(model).build()` 组装 Agent 而未显式注册工具
+- **THEN** 组装出的 Agent 暴露该 provider 提供的工具
+
+#### Scenario: 关闭 SPI 自动扫描
+- **WHEN** 调用 `.spiTools(false)`
+- **THEN** 组装出的 Agent 不包含 SPI 提供的工具
 
 ### Requirement: 门面快捷方法可独立构造模型
 
